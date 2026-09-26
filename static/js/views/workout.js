@@ -111,6 +111,66 @@ function clearRestTimer({ cancelPush = true } = {}) {
   if (cancelPush && wasActive) cancelRestPush();
 }
 
+// ============================================================
+// AJUSTE RÁPIDO DE KG / REPS
+// Barra flotante sobre el teclado mientras se edita un input de la serie.
+// Los botones no roban el foco (preventDefault en mousedown), así el
+// teclado sigue abierto y el guardado on-blur de siempre sigue andando.
+// ============================================================
+const QUICK_STEPS = { kg: [-2.5, -1, 1, 2.5], reps: [-1, 1] };
+let quickBar = null;
+let quickInput = null;
+let quickHideTimer = null;
+
+function positionQuickBar() {
+  if (!quickBar) return;
+  // Chrome Android no achica el layout con el teclado: se calcula con visualViewport
+  const vv = window.visualViewport;
+  const offset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+  quickBar.style.bottom = `${offset}px`;
+  // que la barra no tape el input que se está editando
+  const ib = quickInput?.getBoundingClientRect();
+  const bb = quickBar.getBoundingClientRect();
+  if (ib && ib.bottom > bb.top - 8) window.scrollBy(0, ib.bottom - bb.top + 8);
+}
+
+function hideQuickBar() {
+  if (!quickBar) return;
+  quickBar.remove();
+  quickBar = null;
+  quickInput = null;
+  window.visualViewport?.removeEventListener("resize", positionQuickBar);
+  window.visualViewport?.removeEventListener("scroll", positionQuickBar);
+}
+
+// input: el <input> enfocado; base(): valor de partida si está vacío;
+// next: { label, run } para el botón de la derecha.
+function showQuickBar(input, field, base, next) {
+  clearTimeout(quickHideTimer);
+  hideQuickBar();
+  quickInput = input;
+  const fmt = (d) => `${d > 0 ? "+" : "−"}${String(Math.abs(d)).replace(".", ",")}`;
+  quickBar = el(`
+    <div class="quick-bar">
+      ${QUICK_STEPS[field].map(d => `<button class="quick-btn" tabindex="-1" data-d="${d}">${fmt(d)}</button>`).join("")}
+      <button class="quick-btn quick-next" tabindex="-1">${next.label}</button>
+    </div>
+  `);
+  quickBar.addEventListener("mousedown", (e) => e.preventDefault());
+  quickBar.querySelectorAll("[data-d]").forEach(btn => btn.addEventListener("click", () => {
+    const cur = input.value === "" ? base() : parseFloat(input.value);
+    let v = Math.max(0, (Number.isFinite(cur) ? cur : 0) + parseFloat(btn.dataset.d));
+    v = field === "reps" ? Math.round(v) : Math.round(v * 100) / 100;
+    input.value = String(v);
+    if (navigator.vibrate) navigator.vibrate(8);
+  }));
+  quickBar.querySelector(".quick-next").addEventListener("click", next.run);
+  document.body.appendChild(quickBar);
+  positionQuickBar();
+  window.visualViewport?.addEventListener("resize", positionQuickBar);
+  window.visualViewport?.addEventListener("scroll", positionQuickBar);
+}
+
 // Agregar/quitar/reordenar ejercicios y descartar van directo a la API:
 // antes hay que subir los cambios de series pendientes para no pisarlos.
 async function ensureSynced() {
@@ -281,6 +341,7 @@ export async function render(container, { id }) {
     if (location.hash !== `#/workout/${id}`) {
       clearInterval(timerHandle);
       hideRestBar();
+      hideQuickBar();
       keepScreenOn(false);
       unsubSync();
       window.removeEventListener("hashchange", onHashChange);
@@ -640,6 +701,23 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
     await refresh();
   };
   checkBtn.addEventListener("click", doToggle);
+
+  // Ajuste rápido: si el input está vacío parte del valor sugerido
+  // (placeholder) o del de la sesión anterior.
+  const prevMatch = prevText?.match(/^([\d.]+)kg x (\d+)$/);
+  const baseKg = () => parseFloat(kgIn.placeholder) || (prevMatch ? parseFloat(prevMatch[1]) : 0);
+  const baseReps = () => parseInt(repsIn.placeholder) || (prevMatch ? parseInt(prevMatch[2]) : 0);
+  kgIn.addEventListener("focus", () => showQuickBar(kgIn, "kg", baseKg, {
+    label: "Reps →", run: () => repsIn.focus(),
+  }));
+  repsIn.addEventListener("focus", () => showQuickBar(repsIn, "reps", baseReps, {
+    label: s.completed ? "Listo" : "✓ Listo",
+    run: () => { hideQuickBar(); if (s.completed) repsIn.blur(); else { repsIn.blur(); doToggle(); } },
+  }));
+  // demora corta: si el foco pasa de kg a reps la barra se reemplaza sin parpadear
+  const onFocusOut = () => { quickHideTimer = setTimeout(hideQuickBar, 120); };
+  kgIn.addEventListener("blur", onFocusOut);
+  repsIn.addEventListener("blur", onFocusOut);
 
   let longPressTimer = null;
   numEl.addEventListener("touchstart", () => {

@@ -306,6 +306,36 @@ a { color: var(--accent); text-decoration: none; }
   transition: all 0.15s;
 }
 .check-btn svg { width: 16px; height: 16px; }
+
+/* Barra de ajuste rápido de kg/reps (sobre el teclado) */
+.quick-bar {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  z-index: 30;
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-elev-2);
+  border-top: 1px solid var(--border-strong);
+}
+.quick-btn {
+  flex: 1;
+  height: 44px;
+  border-radius: var(--radius);
+  background: var(--bg-elev-1);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.quick-btn:active { background: var(--border-strong); }
+.quick-btn.quick-next {
+  flex: 1.4;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 14px;
+}
 .set-row.completed .check-btn { background: var(--accent); color: #fff; }
 
 /* NOTAS DEL EJERCICIO */
