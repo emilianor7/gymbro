@@ -31,8 +31,12 @@ def get_session(session_id: int, db: DbDep, user: CurrentUser):
 
 
 @router.post("/{session_id}/finish", response_model=schemas.SessionOut)
-def finish_session(session_id: int, db: DbDep, user: CurrentUser):
-    return crud.sessions.finish_session(db, session_id, user.id)
+def finish_session(
+    session_id: int, db: DbDep, user: CurrentUser,
+    payload: Optional[schemas.SessionFinish] = None,
+):
+    finished_at = payload.finished_at if payload else None
+    return crud.sessions.finish_session(db, session_id, user.id, finished_at)
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -78,6 +82,7 @@ def log_set(set_id: int, payload: schemas.SessionSetLog, db: DbDep, user: Curren
         db, set_id, user.id,
         kg=payload.kg, reps=payload.reps, rpe=payload.rpe,
         effort=payload.effort, completed=payload.completed,
+        completed_at=payload.completed_at,
     )
 
 

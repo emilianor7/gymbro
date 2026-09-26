@@ -1,6 +1,7 @@
 import { route, start, navigate } from "./router.js";
 import { auth } from "./api.js";
 import { initPwa } from "./pwa.js";
+import { initOffline } from "./offline.js";
 
 import * as login from "./views/login.js";
 import * as routines from "./views/routines.js";
@@ -46,4 +47,5 @@ route("/exercise/:id", requireAuth((app, p) => exerciseDetail.render(app, p)));
 route("/import/:token", (params) => importRoutine.render(app, params));
 
 initPwa();
+initOffline();
 start();

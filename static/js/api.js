@@ -102,7 +102,7 @@ export const api = {
   },
   startSession: (data) => request("POST", "/sessions", data),
   getSession: (id) => request("GET", `/sessions/${id}`),
-  finishSession: (id) => request("POST", `/sessions/${id}/finish`),
+  finishSession: (id, data) => request("POST", `/sessions/${id}/finish`, data),
   discardSession: (id) => request("DELETE", `/sessions/${id}`),
 
   addSessionExercise: (sessionId, data) => request("POST", `/sessions/${sessionId}/exercises`, data),

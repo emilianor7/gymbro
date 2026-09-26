@@ -21,6 +21,21 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _client_time(ts: Optional[datetime], not_before: Optional[datetime] = None) -> datetime:
+    """Hora informada por el cliente (cambios hechos offline), acotada a
+    [not_before, ahora] para que un reloj desfasado no rompa duraciones."""
+    now = _utcnow()
+    if ts is None:
+        return now
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    if not_before is not None:
+        if not_before.tzinfo is None:  # SQLite devuelve datetimes naive (UTC)
+            not_before = not_before.replace(tzinfo=timezone.utc)
+        ts = max(ts, not_before)
+    return min(ts, now)
+
+
 # ============================================================
 # SESSIONS
 # ============================================================
@@ -112,11 +127,13 @@ def list_sessions(
     return list(db.exec(stmt).all())
 
 
-def finish_session(db: Session, session_id: int, user_id: int) -> WorkoutSession:
+def finish_session(
+    db: Session, session_id: int, user_id: int, finished_at: Optional[datetime] = None,
+) -> WorkoutSession:
     ws = get_session(db, session_id, user_id, with_details=False)
     if ws.finished_at is not None:
         raise ConflictError("session ya esta finalizada")
-    ws.finished_at = _utcnow()
+    ws.finished_at = _client_time(finished_at, not_before=ws.started_at)
     db.add(ws)
     db.commit()
     db.refresh(ws)
@@ -224,6 +241,7 @@ def log_set(
     rpe: Optional[float] = None,
     effort: Optional[str] = None,
     completed: bool = True,
+    completed_at: Optional[datetime] = None,
 ) -> SessionSet:
     """Registra el resultado real de un set durante el workout."""
     ss = _get_session_set(db, set_id, user_id)
@@ -248,7 +266,10 @@ def log_set(
         ss.effort = effort
 
     ss.completed = completed
-    ss.completed_at = _utcnow() if completed else None
+    ss.completed_at = (
+        _client_time(completed_at, not_before=ss.session_exercise.session.started_at)
+        if completed else None
+    )
 
     db.add(ss)
     db.commit()

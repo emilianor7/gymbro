@@ -2,6 +2,7 @@ import { auth } from "../api.js";
 import { el, esc, icons, toast } from "../ui.js";
 import { appHeader, bottomNav } from "../chrome.js";
 import { navigate } from "../router.js";
+import { clearCache } from "../offline.js";
 import { canInstall, isStandalone, onInstallAvailable, promptInstall } from "../pwa.js";
 
 export async function render(container) {
@@ -62,7 +63,7 @@ export async function render(container) {
   view.appendChild(bottomNav());
   container.replaceChildren(view);
 
-  view.querySelector("#logout").addEventListener("click", () => { auth.clear(); navigate("/login"); });
+  view.querySelector("#logout").addEventListener("click", () => { auth.clear(); clearCache(); navigate("/login"); });
 
   // "Instalar app": solo visible si el navegador lo ofrece y no está ya instalada
   const installBtn = view.querySelector("#install");

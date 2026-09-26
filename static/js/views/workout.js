@@ -3,6 +3,7 @@ import { el, esc, icons, toast, confirm, fmtDuration } from "../ui.js";
 import { appHeader } from "../chrome.js";
 import { navigate } from "../router.js";
 import { keepScreenOn } from "../pwa.js";
+import * as offline from "../offline.js";
 import { pickExercise } from "../exercise_picker.js";
 import { groupSupersets, supersetWrapper, supersetTag, parseSuperset } from "../superset.js";
 
@@ -105,6 +106,15 @@ function clearRestTimer() {
   localStorage.removeItem(REST_KEY);
 }
 
+// Agregar/quitar/reordenar ejercicios y descartar van directo a la API:
+// antes hay que subir los cambios de series pendientes para no pisarlos.
+async function ensureSynced() {
+  await offline.flush();
+  if (offline.pendingFor(activeSessionId) === 0) return true;
+  toast("Sin conexión: esto necesita señal. Tus series quedan guardadas.", "error", 3000);
+  return false;
+}
+
 function showRestPicker(currentSecs, onSelect) {
   const opts = [{label:"APAGADO",value:0},{label:"30s",value:30},{label:"1 min",value:60},{label:"1:30",value:90},{label:"2 min",value:120},{label:"3 min",value:180}];
   const ov = el(`
@@ -178,6 +188,7 @@ function showReorderSheet(exercises, refresh) {
 
   ov.querySelector("#cancel-reorder").addEventListener("click", () => ov.remove());
   ov.querySelector("#save-reorder").addEventListener("click", async () => {
+    if (!await ensureSynced()) return;
     ov.remove();
     try {
       await Promise.all(items.map((item, idx) =>
@@ -205,6 +216,8 @@ export async function render(container, { id }) {
           <div class="stat"><div class="label">Volumen</div><div class="value" id="stat-vol">0 kg</div></div>
           <div class="stat"><div class="label">Series</div><div class="value" id="stat-sets">0</div></div>
         </div>
+        <div id="sync-status" style="display:none;align-items:center;gap:8px;margin:0 0 12px;padding:8px 12px;
+          border-radius:var(--radius);background:var(--bg-elev-1);font-size:13px;color:var(--text-muted);"></div>
         <div id="exercises"></div>
         <button class="btn btn-block mt-4" id="add-ex">${icons.plus}<span>Agregar ejercicio</span></button>
         <button class="btn btn-ghost btn-block mt-2" id="discard" style="color:var(--danger);">Descartar entrenamiento</button>
@@ -235,19 +248,43 @@ export async function render(container, { id }) {
     if (session && !session.finished_at) statTime.textContent = fmtDuration(session.started_at);
   }, 1000);
 
+  // Estado de sincronización: visible solo si hay cambios sin subir.
+  // Cuando la cola de esta sesión se vacía, recarga desde el server solo si
+  // hace falta (series creadas offline con id temporal, o algún cambio
+  // descartado): recargar siempre haría perder el foco del input en uso.
+  const syncEl = view.querySelector("#sync-status");
+  let hadPending = offline.pendingFor(id) > 0;
+  const onSync = (st) => {
+    const n = offline.pendingFor(id);
+    if (st.dropped) toast("Algunos cambios no se pudieron guardar", "error", 3000);
+    if (n > 0) {
+      syncEl.style.display = "flex";
+      syncEl.textContent = st.syncing && st.online
+        ? `Sincronizando ${n} cambio${n>1?"s":""}…`
+        : `Sin conexión · ${n} cambio${n>1?"s":""} guardado${n>1?"s":""} en el celu`;
+    } else {
+      syncEl.style.display = "none";
+      const hasTempIds = session?.exercises.some(se => se.sets.some(x => x.id < 0));
+      if ((hadPending && hasTempIds) || st.dropped) refresh();
+    }
+    hadPending = n > 0;
+  };
+  const unsubSync = offline.onSyncChange(onSync);
+
   // Limpia el interval al salir de esta vista (bottom-nav, back del browser, etc.)
   const onHashChange = () => {
     if (location.hash !== `#/workout/${id}`) {
       clearInterval(timerHandle);
       hideRestBar();
       keepScreenOn(false);
+      unsubSync();
       window.removeEventListener("hashchange", onHashChange);
     }
   };
   window.addEventListener("hashchange", onHashChange);
 
   const refresh = async () => {
-    try { session = await api.getSession(id); }
+    try { session = await offline.getSession(id); }
     catch (e) { toast(e.detail||"Error","error"); navigate("/routines"); return; }
     if (session.finished_at) { clearInterval(timerHandle); clearRestTimer(); keepScreenOn(false); navigate("/history"); return; }
     let vol=0, comp=0;
@@ -286,7 +323,7 @@ export async function render(container, { id }) {
     if (restPrefilled || !sess.routine_id) return;
     restPrefilled = true;
     try {
-      const routine = await api.getRoutine(sess.routine_id);
+      const routine = await offline.cachedGet(`routine:${sess.routine_id}`, () => api.getRoutine(sess.routine_id));
       const byExercise = new Map();
       for (const re of routine.exercises)
         if (!byExercise.has(re.exercise.id)) byExercise.set(re.exercise.id, re.rest_seconds);
@@ -303,7 +340,7 @@ export async function render(container, { id }) {
     await Promise.all(ids.map(async exId => {
       if (historyCache.has(exId)) return;
       try {
-        const hist = await api.historyForExercise(exId, 10);
+        const hist = await offline.cachedGet(`hist:${exId}`, () => api.historyForExercise(exId, 10));
         const prev = hist.find(se=>se.session_id!==session.id)||null;
         const map = {};
         if (prev) for (const s of prev.sets) if (s.completed&&s.kg!=null&&s.reps!=null) map[s.set_number]=`${s.kg}kg x ${s.reps}`;
@@ -320,7 +357,8 @@ export async function render(container, { id }) {
     }));
   };
 
-  view.querySelector("#add-ex").addEventListener("click", () => {
+  view.querySelector("#add-ex").addEventListener("click", async () => {
+    if (!await ensureSynced()) return;
     pickExercise(async ex => {
       try {
         const se = await api.addSessionExercise(id, {exercise_id:ex.id});
@@ -332,8 +370,10 @@ export async function render(container, { id }) {
 
   view.querySelector("#discard").addEventListener("click", async () => {
     if (!await confirm("¿Descartar el entrenamiento?")) return;
+    if (!await ensureSynced()) return;
+    try { await api.discardSession(id); }
+    catch (e) { toast(e.detail||"Error","error"); return; }
     clearInterval(timerHandle); clearRestTimer();
-    await api.discardSession(id);
     toast("Descartado","success");
     navigate("/routines");
   });
@@ -342,14 +382,17 @@ export async function render(container, { id }) {
     if (!session) return;
     const c = session.exercises.flatMap(se=>se.sets).filter(s=>s.completed).length;
     if (c===0 && !await confirm("No marcaste series. ¿Finalizar igual?")) return;
-    clearInterval(timerHandle); clearRestTimer();
-    await api.finishSession(id);
-    toast("¡Entrenamiento guardado!","success");
+    clearInterval(timerHandle); clearRestTimer(); keepScreenOn(false);
+    offline.finishSession(id);
+    await offline.flush();
+    if (offline.pendingFor(id) === 0) toast("¡Entrenamiento guardado!","success");
+    else toast("Guardado en el celu: se sube solo cuando vuelva la señal","success",3500);
     navigate("/history");
   }
 
   keepScreenOn(true);
   await refresh();
+  onSync({ online: navigator.onLine, syncing: false });
   if (session && !session.finished_at) resumeRestTimer(id);
 }
 
@@ -461,12 +504,10 @@ function renderExercise(se, refresh, historyCache, prCache, restConfig, notesCac
     });
   });
 
-  card.querySelector(".add-set").addEventListener("click", async () => {
+  card.querySelector(".add-set").addEventListener("click", () => {
     const last = se.sets[se.sets.length-1];
-    try {
-      await api.addSessionSet(se.id, {kg:last?.kg??null, reps:last?.reps??null});
-      await refresh();
-    } catch(e) { toast(e.detail||"Error","error"); }
+    offline.addSet(session.id, se.id, {kg:last?.kg??null, reps:last?.reps??null});
+    refresh();
   });
 
   // menu 3 puntos
@@ -504,12 +545,14 @@ function renderExercise(se, refresh, historyCache, prCache, restConfig, notesCac
 
         } else if (action === "remove") {
           if (!await confirm(`¿Eliminar ${se.exercise.name}?`)) return;
+          if (!await ensureSynced()) return;
           try {
             await api.deleteSessionExercise(se.id);
             await refresh();
           } catch(e) { toast(e.detail||"Error al eliminar","error"); }
 
         } else if (action === "replace") {
+          if (!await ensureSynced()) return;
           pickExercise(async ex => {
             try {
               const newSe = await api.addSessionExercise(session.id, {exercise_id: ex.id});
@@ -571,16 +614,13 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
     });
   }
 
-  const persistOnBlur = async () => {
+  const persistOnBlur = () => {
     if (!s.completed) return;
-    try {
-      await api.logSet(s.id, {
-        kg: kgIn.value===""?null:parseFloat(kgIn.value),
-        reps: repsIn.value===""?null:parseInt(repsIn.value),
-        completed: true,
-      });
-      await refresh();
-    } catch(e) { toast(e.detail||"Error","error"); }
+    const kg = kgIn.value===""?null:parseFloat(kgIn.value);
+    const reps = repsIn.value===""?null:parseInt(repsIn.value);
+    if (kg === s.kg && reps === s.reps) return;
+    offline.logSet(activeSessionId, s.id, { kg, reps, completed: true });
+    refresh();
   };
   kgIn.addEventListener("blur", persistOnBlur);
   repsIn.addEventListener("blur", persistOnBlur);
@@ -589,12 +629,10 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
     const kg = kgIn.value===""?null:parseFloat(kgIn.value);
     const reps = repsIn.value===""?null:parseInt(repsIn.value);
     if (!s.completed && (kg==null||reps==null)) { toast("Completá kg y reps primero","error"); return; }
-    try {
-      await api.logSet(s.id, {kg, reps, completed:!s.completed});
-      if (!s.completed) { const secs=restConfig.get(seId)||0; if (secs>0) startRestTimer(activeSessionId, secs); }
-      else clearRestTimer();
-      await refresh();
-    } catch(e) { toast(e.detail||"Error","error"); }
+    offline.logSet(activeSessionId, s.id, {kg, reps, completed:!s.completed});
+    if (!s.completed) { const secs=restConfig.get(seId)||0; if (secs>0) startRestTimer(activeSessionId, secs); }
+    else clearRestTimer();
+    await refresh();
   };
   checkBtn.addEventListener("click", doToggle);
 
@@ -602,8 +640,8 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
   numEl.addEventListener("touchstart", () => {
     longPressTimer = setTimeout(async () => {
       if (await confirm(`¿Eliminar serie ${s.set_number}?`)) {
-        try { await api.deleteSessionSet(s.id); await refresh(); }
-        catch(e) { toast(e.detail||"Error","error"); }
+        offline.deleteSet(activeSessionId, s.id);
+        await refresh();
       }
     }, 600);
   }, {passive:true});

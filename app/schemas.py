@@ -186,6 +186,14 @@ class SessionSetLog(BaseModel):
     rpe: Optional[float] = Field(default=None, ge=0, le=10)
     effort: Optional[str] = None
     completed: bool = True
+    # Hora real en que se marco la serie; la manda el cliente cuando el
+    # cambio se hizo sin conexion y se sincroniza mas tarde.
+    completed_at: Optional[datetime] = None
+
+
+class SessionFinish(BaseModel):
+    # Idem: hora real de fin si "Terminar" se toco sin conexion.
+    finished_at: Optional[datetime] = None
 
 
 class SessionExerciseOut(BaseModel):
