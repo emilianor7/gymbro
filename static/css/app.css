@@ -313,22 +313,25 @@ a { color: var(--accent); text-decoration: none; }
   left: 0; right: 0; bottom: 0;
   z-index: 30;
   display: flex;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 5px;
+  padding: 8px;
   background: var(--bg-elev-2);
   border-top: 1px solid var(--border-strong);
 }
 .quick-btn {
   flex: 1;
+  min-width: 0;
   height: 44px;
   border-radius: var(--radius);
   background: var(--bg-elev-1);
   font-family: var(--font-mono);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   touch-action: manipulation;
 }
 .quick-btn:active { background: var(--border-strong); }
+.quick-btn.quick-sign { flex: 0.8; color: var(--text-muted); }
+.quick-btn.quick-sign.active { background: var(--danger); color: #fff; }
 .quick-btn.quick-next {
   flex: 1.4;
   background: var(--accent);

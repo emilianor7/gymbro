@@ -117,7 +117,8 @@ function clearRestTimer({ cancelPush = true } = {}) {
 // Los botones no roban el foco (preventDefault en mousedown), así el
 // teclado sigue abierto y el guardado on-blur de siempre sigue andando.
 // ============================================================
-const QUICK_STEPS = { kg: [-2.5, -1, 1, 2.5], reps: [-1, 1] };
+// kg = discos del gym (se suma lo que dice el botón; el ± pasa a restar)
+const QUICK_STEPS = { kg: [1.5, 2.5, 5, 10, 20], reps: [-1, 1] };
 let quickBar = null;
 let quickInput = null;
 let quickHideTimer = null;
@@ -150,17 +151,26 @@ function showQuickBar(input, field, base, next) {
   hideQuickBar();
   quickInput = input;
   const fmt = (d) => `${d > 0 ? "+" : "−"}${String(Math.abs(d)).replace(".", ",")}`;
+  const isKg = field === "kg";
+  let sign = 1;  // kg: los discos suman; con ± pasan a restar
   quickBar = el(`
     <div class="quick-bar">
+      ${isKg ? `<button class="quick-btn quick-sign" tabindex="-1">±</button>` : ""}
       ${QUICK_STEPS[field].map(d => `<button class="quick-btn" tabindex="-1" data-d="${d}">${fmt(d)}</button>`).join("")}
       <button class="quick-btn quick-next" tabindex="-1">${next.label}</button>
     </div>
   `);
   quickBar.addEventListener("mousedown", (e) => e.preventDefault());
-  quickBar.querySelectorAll("[data-d]").forEach(btn => btn.addEventListener("click", () => {
+  const stepBtns = quickBar.querySelectorAll("[data-d]");
+  quickBar.querySelector(".quick-sign")?.addEventListener("click", (e) => {
+    sign = -sign;
+    e.currentTarget.classList.toggle("active", sign < 0);
+    stepBtns.forEach(b => { b.textContent = fmt(sign * parseFloat(b.dataset.d)); });
+  });
+  stepBtns.forEach(btn => btn.addEventListener("click", () => {
     const cur = input.value === "" ? base() : parseFloat(input.value);
-    let v = Math.max(0, (Number.isFinite(cur) ? cur : 0) + parseFloat(btn.dataset.d));
-    v = field === "reps" ? Math.round(v) : Math.round(v * 100) / 100;
+    let v = Math.max(0, (Number.isFinite(cur) ? cur : 0) + (isKg ? sign : 1) * parseFloat(btn.dataset.d));
+    v = isKg ? Math.round(v * 100) / 100 : Math.round(v);
     input.value = String(v);
     if (navigator.vibrate) navigator.vibrate(8);
   }));
