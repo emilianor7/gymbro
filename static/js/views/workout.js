@@ -554,9 +554,19 @@ function renderExercise(se, refresh, historyCache, prCache, restConfig, notesCac
       }
     }
   }
-  for (const s of se.sets) {
+  // Sugerencia (placeholder) de cada serie pendiente: la última serie hecha
+  // de este ejercicio en el entreno; si todavía no hay ninguna, lo que dice
+  // la rutina y si no, lo de la sesión anterior.
+  let lastDone = null;
+  for (const s of [...se.sets].sort((a, b) => a.set_number - b.set_number)) {
     const isPR = s.id === prSetId;
-    rows.appendChild(renderSetRow(s, prevMap[s.set_number], refresh, isPR, se.id, restConfig));
+    const prev = parsePrev(prevMap[s.set_number]);
+    const suggest = s.completed ? null : {
+      kg: lastDone?.kg ?? s.kg ?? prev?.kg ?? null,
+      reps: lastDone?.reps ?? s.reps ?? prev?.reps ?? null,
+    };
+    rows.appendChild(renderSetRow(s, prevMap[s.set_number], suggest, refresh, isPR, se.id, restConfig));
+    if (s.completed && s.kg != null && s.reps != null) lastDone = s;
   }
 
   if (hasImage) {
@@ -651,18 +661,24 @@ function renderExercise(se, refresh, historyCache, prCache, restConfig, notesCac
   return card;
 }
 
+// "50kg x 10" (columna ANTERIOR) -> { kg, reps }
+function parsePrev(text) {
+  const m = text?.match(/^([\d.]+)kg x (\d+)$/);
+  return m ? { kg: parseFloat(m[1]), reps: parseInt(m[2]) } : null;
+}
+
 // ============================================================
 // SET ROW - long press en numero para eliminar
 // ============================================================
-function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
+function renderSetRow(s, prevText, suggest, refresh, isPR, seId, restConfig) {
   const completed = s.completed;
   const numDisplay = isPR ? "🥇" : (completed ? "✓" : s.set_number);
   const numColor = completed && !isPR ? "var(--accent)" : "var(--text)";
 
   const kgVal = s.completed ? (s.kg ?? '') : '';
   const repsVal = s.completed ? (s.reps ?? '') : '';
-  const kgPlaceholder = (!s.completed && s.kg) ? s.kg : '';
-  const repsPlaceholder = (!s.completed && s.reps) ? s.reps : '';
+  const kgPlaceholder = suggest?.kg ?? '';
+  const repsPlaceholder = suggest?.reps ?? '';
 
   const row = el(`
     <div class="set-row ${completed?'completed':''}">
@@ -681,14 +697,12 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
   const checkBtn = row.querySelector(".check-btn");
 
   // Tap en el valor anterior (gris) -> cargar esos kg/reps en los inputs
-  if (prevText) {
-    const m = prevText.match(/^([\d.]+)kg x (\d+)$/);
-    if (m) prevEl.addEventListener("click", () => {
-      if (s.completed) return;
-      kgIn.value = m[1];
-      repsIn.value = m[2];
-    });
-  }
+  const prev = parsePrev(prevText);
+  if (prev) prevEl.addEventListener("click", () => {
+    if (s.completed) return;
+    kgIn.value = prev.kg;
+    repsIn.value = prev.reps;
+  });
 
   const persistOnBlur = () => {
     if (!s.completed) return;
@@ -702,8 +716,9 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
   repsIn.addEventListener("blur", persistOnBlur);
 
   const doToggle = async () => {
-    const kg = kgIn.value===""?null:parseFloat(kgIn.value);
-    const reps = repsIn.value===""?null:parseInt(repsIn.value);
+    // Campo vacío al marcar = se hizo lo sugerido (el placeholder)
+    const kg = kgIn.value!=="" ? parseFloat(kgIn.value) : (!s.completed ? suggest?.kg ?? null : null);
+    const reps = repsIn.value!=="" ? parseInt(repsIn.value) : (!s.completed ? suggest?.reps ?? null : null);
     if (!s.completed && (kg==null||reps==null)) { toast("Completá kg y reps primero","error"); return; }
     offline.logSet(activeSessionId, s.id, {kg, reps, completed:!s.completed});
     if (!s.completed) { const secs=restConfig.get(seId)||0; if (secs>0) startRestTimer(activeSessionId, secs); }
@@ -712,11 +727,9 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
   };
   checkBtn.addEventListener("click", doToggle);
 
-  // Ajuste rápido: si el input está vacío parte del valor sugerido
-  // (placeholder) o del de la sesión anterior.
-  const prevMatch = prevText?.match(/^([\d.]+)kg x (\d+)$/);
-  const baseKg = () => parseFloat(kgIn.placeholder) || (prevMatch ? parseFloat(prevMatch[1]) : 0);
-  const baseReps = () => parseInt(repsIn.placeholder) || (prevMatch ? parseInt(prevMatch[2]) : 0);
+  // Ajuste rápido: si el input está vacío parte del valor sugerido (placeholder).
+  const baseKg = () => parseFloat(kgIn.placeholder) || prev?.kg || 0;
+  const baseReps = () => parseInt(repsIn.placeholder) || prev?.reps || 0;
   kgIn.addEventListener("focus", () => showQuickBar(kgIn, "kg", baseKg, {
     label: "Reps →", run: () => repsIn.focus(),
   }));
