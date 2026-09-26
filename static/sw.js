@@ -68,3 +68,36 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(cacheFirst(req));
   }
 });
+
+// ============================================================
+// WEB PUSH: aviso de fin de descanso
+// ============================================================
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { /* payload no JSON */ }
+  event.waitUntil((async () => {
+    // Si la app está en pantalla ella misma vibra y avisa: no duplicar.
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (data.tag === "rest" && wins.some((c) => c.visibilityState === "visible")) return;
+    await self.registration.showNotification(data.title || "GymBro", {
+      body: data.body || "",
+      tag: data.tag || "gymbro",
+      renotify: true,
+      icon: "/static/icons/icon-192.png",
+      badge: "/static/icons/icon-192.png",
+      vibrate: [200, 100, 200, 100, 200],
+      data: { url: data.url || "/" },
+    });
+  })());
+});
+
+// Tocar la notificación trae la app al frente (o la abre).
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const win = wins.find((c) => new URL(c.url).origin === location.origin);
+    if (win) return win.focus();
+    return self.clients.openWindow(event.notification.data?.url || "/");
+  })());
+});

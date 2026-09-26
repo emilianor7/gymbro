@@ -11,7 +11,7 @@ from pathlib import Path
 from ..config import CORS_ORIGINS
 from ..database import init_db
 from ..exceptions import NotFoundError, PermissionDeniedError, ValidationError, ConflictError
-from .routers import auth, exercises, routines, folders, share
+from .routers import auth, exercises, routines, folders, share, push
 from .routers.sessions_router import router as sessions_router
 from .routers.stats import router as stats_router
 from ..ai.router import router as ai_router
@@ -75,6 +75,7 @@ app.include_router(share.router)
 app.include_router(sessions_router)
 app.include_router(stats_router)
 app.include_router(ai_router)
+app.include_router(push.router)
 
 
 @app.get("/health", tags=["meta"])

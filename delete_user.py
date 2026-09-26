@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 from app.database import engine, init_db
 from app.models import (
     User, Exercise, Routine, RoutineExercise, RoutineSet,
-    WorkoutSession, SessionExercise, SessionSet,
+    WorkoutSession, SessionExercise, SessionSet, PushSubscription,
 )
 
 
@@ -60,6 +60,10 @@ def delete_user(user: User, db: Session):
     for ex in custom_exs:
         db.delete(ex)
     print(f"  Ejercicios custom borrados: {total_ex}")
+
+    # suscripciones push
+    for sub in db.exec(select(PushSubscription).where(PushSubscription.user_id == user.id)).all():
+        db.delete(sub)
 
     db.delete(user)
     db.commit()

@@ -3,6 +3,7 @@ import { el, esc, icons, toast } from "../ui.js";
 import { appHeader, bottomNav } from "../chrome.js";
 import { navigate } from "../router.js";
 import { clearCache } from "../offline.js";
+import { pushSupported, pushEnabled, pushBlocked, enablePush, disablePush, testPush } from "../push.js";
 import { canInstall, isStandalone, onInstallAvailable, promptInstall } from "../pwa.js";
 
 export async function render(container) {
@@ -43,6 +44,15 @@ export async function render(container) {
         <div class="section-title">Sesiones recientes</div>
         <div id="recent" style="margin-bottom:20px;"><div class="muted" style="font-size:13px;">Cargando...</div></div>
 
+        <div id="push-box" style="display:none;background:var(--bg-elev-1);border-radius:var(--radius-lg);padding:14px;margin-bottom:12px;">
+          <div style="font-weight:600;font-size:14px;">Aviso de fin de descanso</div>
+          <div id="push-desc" style="font-size:13px;color:var(--text-muted);margin:4px 0 12px;"></div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" id="push-toggle" style="flex:1;"></button>
+            <button class="btn btn-sm" id="push-test" style="display:none;">Probar</button>
+          </div>
+        </div>
+
         <button class="btn btn-primary btn-block" id="install" style="display:none;margin-bottom:8px;">Instalar app</button>
         <button class="btn btn-block" id="logout" style="color:var(--danger);margin-top:8px;">Cerrar sesion</button>
       </div>
@@ -63,7 +73,41 @@ export async function render(container) {
   view.appendChild(bottomNav());
   container.replaceChildren(view);
 
-  view.querySelector("#logout").addEventListener("click", () => { auth.clear(); clearCache(); navigate("/login"); });
+  view.querySelector("#logout").addEventListener("click", async () => {
+    if (pushEnabled()) await disablePush();  // el aviso no debe seguir llegando a este celu
+    auth.clear(); clearCache(); navigate("/login");
+  });
+
+  // Aviso de fin de descanso (Web Push): llega con el celu bloqueado
+  const pushBox = view.querySelector("#push-box");
+  const pushDesc = view.querySelector("#push-desc");
+  const pushToggle = view.querySelector("#push-toggle");
+  const pushTestBtn = view.querySelector("#push-test");
+  const syncPush = () => {
+    const on = pushEnabled();
+    pushBox.style.display = pushSupported() ? "" : "none";
+    pushDesc.textContent = pushBlocked()
+      ? "Las notificaciones están bloqueadas. Habilitalas en los ajustes del sitio (candado junto a la dirección) o de la app."
+      : on ? "Activado: te avisa con vibración aunque tengas el celu bloqueado."
+           : "Te avisa con vibración cuando termina el descanso, aunque tengas el celu bloqueado.";
+    pushToggle.textContent = on ? "Desactivar" : "Activar";
+    pushToggle.className = on ? "btn btn-sm" : "btn btn-sm btn-primary";
+    pushToggle.disabled = pushBlocked();
+    pushTestBtn.style.display = on ? "" : "none";
+  };
+  syncPush();
+  pushToggle.addEventListener("click", async () => {
+    pushToggle.disabled = true;
+    try {
+      if (pushEnabled()) { await disablePush(); toast("Aviso desactivado", "success"); }
+      else { await enablePush(); toast("¡Aviso de descanso activado!", "success"); }
+    } catch (e) { toast(e.detail || e.message || "No se pudo activar", "error"); }
+    syncPush();
+  });
+  pushTestBtn.addEventListener("click", async () => {
+    try { await testPush(); toast("Enviado: bloqueá el celu para verlo como llega", "success", 3000); }
+    catch (e) { toast(e.detail || e.message || "No se pudo enviar", "error"); }
+  });
 
   // "Instalar app": solo visible si el navegador lo ofrece y no está ya instalada
   const installBtn = view.querySelector("#install");

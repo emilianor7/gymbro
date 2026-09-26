@@ -114,6 +114,14 @@ export const api = {
 
   historyForExercise: (exerciseId, limit = 30) => request("GET", `/sessions/history/${exerciseId}?limit=${limit}`),
   pr: (exerciseId) => request("GET", `/sessions/pr/${exerciseId}`),
+
+  // push (aviso de fin de descanso)
+  pushPublicKey: () => request("GET", "/push/public-key"),
+  pushSubscribe: (sub) => request("POST", "/push/subscriptions", sub),
+  pushUnsubscribe: (endpoint) => request("DELETE", "/push/subscriptions", { endpoint }),
+  pushTest: (endpoint) => request("POST", "/push/test", { endpoint }),
+  pushScheduleRest: (endpoint, seconds) => request("POST", "/push/rest", { endpoint, seconds }),
+  pushCancelRest: () => request("DELETE", "/push/rest"),
 };
 
 export { ApiError };

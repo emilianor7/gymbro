@@ -4,6 +4,7 @@ import { appHeader } from "../chrome.js";
 import { navigate } from "../router.js";
 import { keepScreenOn } from "../pwa.js";
 import * as offline from "../offline.js";
+import { scheduleRestPush, cancelRestPush } from "../push.js";
 import { pickExercise } from "../exercise_picker.js";
 import { groupSupersets, supersetWrapper, supersetTag, parseSuperset } from "../superset.js";
 
@@ -29,6 +30,7 @@ function loadRest() {
 function startRestTimer(sessionId, seconds) {
   const rest = { sessionId: String(sessionId), endAt: Date.now() + seconds * 1000, total: seconds };
   localStorage.setItem(REST_KEY, JSON.stringify(rest));
+  scheduleRestPush(seconds);
   showRestBar(rest);
 }
 
@@ -65,7 +67,7 @@ function showRestBar(rest) {
     if (restTimerHandle) { clearTimeout(restTimerHandle); restTimerHandle = null; }
     const msLeft = rest.endAt - Date.now();
     if (msLeft <= 0) {
-      clearRestTimer();
+      clearRestTimer({ cancelPush: false });  // el push ya salió o está saliendo
       if (navigator.vibrate) navigator.vibrate([200,100,200]);
       toast("Descanso terminado!","success",2000);
       return;
@@ -79,11 +81,12 @@ function showRestBar(rest) {
     restTimerHandle = setTimeout(tick, (msLeft % 1000) || 1000);
   };
   bar._tick = tick;
-  bar.querySelector("#rest-skip").addEventListener("click", clearRestTimer);
+  bar.querySelector("#rest-skip").addEventListener("click", () => clearRestTimer());
   bar.querySelector("#rest-add").addEventListener("click", () => {
     rest.endAt += 15000;
     rest.total = Math.max(rest.total, Math.ceil((rest.endAt - Date.now()) / 1000));
     localStorage.setItem(REST_KEY, JSON.stringify(rest));
+    scheduleRestPush((rest.endAt - Date.now()) / 1000);
     tick();
   });
   tick();
@@ -101,9 +104,11 @@ function hideRestBar() {
 }
 
 // Cancela el descanso del todo (saltar, terminó, destildar serie, fin de sesión).
-function clearRestTimer() {
+function clearRestTimer({ cancelPush = true } = {}) {
+  const wasActive = !!loadRest();
   hideRestBar();
   localStorage.removeItem(REST_KEY);
+  if (cancelPush && wasActive) cancelRestPush();
 }
 
 // Agregar/quitar/reordenar ejercicios y descartar van directo a la API:

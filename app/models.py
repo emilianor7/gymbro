@@ -204,3 +204,18 @@ class RoutineShareLink(SQLModel, table=True):
     owner_id: int = Field(foreign_key="users.id", index=True)
     created_at: datetime = Field(default_factory=utcnow)
     uses: int = Field(default=0)
+
+
+# ============================================================
+# WEB PUSH
+# ============================================================
+class PushSubscription(SQLModel, table=True):
+    """Suscripcion Web Push de un dispositivo (para el aviso de fin de descanso)."""
+    __tablename__ = "push_subscriptions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    endpoint: str = Field(unique=True, max_length=1024)
+    p256dh: str = Field(max_length=255)
+    auth: str = Field(max_length=255)
+    created_at: datetime = Field(default_factory=utcnow)
