@@ -2,6 +2,7 @@ import { auth } from "../api.js";
 import { el, esc, icons, toast } from "../ui.js";
 import { appHeader, bottomNav } from "../chrome.js";
 import { navigate } from "../router.js";
+import { canInstall, isStandalone, onInstallAvailable, promptInstall } from "../pwa.js";
 
 export async function render(container) {
   const u = auth.user || {};
@@ -41,6 +42,7 @@ export async function render(container) {
         <div class="section-title">Sesiones recientes</div>
         <div id="recent" style="margin-bottom:20px;"><div class="muted" style="font-size:13px;">Cargando...</div></div>
 
+        <button class="btn btn-primary btn-block" id="install" style="display:none;margin-bottom:8px;">Instalar app</button>
         <button class="btn btn-block" id="logout" style="color:var(--danger);margin-top:8px;">Cerrar sesion</button>
       </div>
     </div>
@@ -61,6 +63,16 @@ export async function render(container) {
   container.replaceChildren(view);
 
   view.querySelector("#logout").addEventListener("click", () => { auth.clear(); navigate("/login"); });
+
+  // "Instalar app": solo visible si el navegador lo ofrece y no está ya instalada
+  const installBtn = view.querySelector("#install");
+  const syncInstall = (available) => { installBtn.style.display = available && !isStandalone() ? "" : "none"; };
+  syncInstall(canInstall());
+  const unsubInstall = onInstallAvailable(syncInstall);
+  window.addEventListener("hashchange", unsubInstall, { once: true });
+  installBtn.addEventListener("click", async () => {
+    if (await promptInstall()) toast("¡GymBro instalada!", "success");
+  });
 
   // cargar stats
   let data = null;

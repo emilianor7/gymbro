@@ -1,7 +1,9 @@
+import json
+import mimetypes
 import re
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
+from fastapi.responses import JSONResponse, FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -15,6 +17,9 @@ from .routers.stats import router as stats_router
 from ..ai.router import router as ai_router
 
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
+
+# StaticFiles adivina el content-type con mimetypes, que no conoce .webmanifest
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 app = FastAPI(
@@ -117,7 +122,28 @@ if STATIC_DIR.exists():
         ico = STATIC_DIR / "favicon.ico"
         if ico.exists():
             return FileResponse(ico)
+        png = STATIC_DIR / "icons" / "favicon-32.png"
+        if png.exists():
+            return FileResponse(png, media_type="image/png")
         return JSONResponse(status_code=404, content={"detail": "no favicon"})
+
+    # Service worker de la PWA: tiene que servirse desde la raiz para
+    # controlar todo el scope "/". Se inyecta la version y la lista de
+    # archivos a precachear, asi cada deploy de JS/CSS actualiza el SW.
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        files = sorted(
+            "/static/" + p.relative_to(STATIC_DIR).as_posix()
+            for p in list((STATIC_DIR / "js").rglob("*.js")) + list((STATIC_DIR / "css").rglob("*.css"))
+        )
+        files += ["/static/manifest.webmanifest", "/static/icons/icon-192.png"]
+        js = (STATIC_DIR / "sw.js").read_text(encoding="utf-8")
+        js = js.replace("__VERSION__", _static_version()).replace("__PRECACHE__", json.dumps(files))
+        return Response(
+            content=js,
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
 
 
 @app.on_event("startup")

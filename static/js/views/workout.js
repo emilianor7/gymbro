@@ -2,6 +2,7 @@ import { api } from "../api.js";
 import { el, esc, icons, toast, confirm, fmtDuration } from "../ui.js";
 import { appHeader } from "../chrome.js";
 import { navigate } from "../router.js";
+import { keepScreenOn } from "../pwa.js";
 import { pickExercise } from "../exercise_picker.js";
 import { groupSupersets, supersetWrapper, supersetTag, parseSuperset } from "../superset.js";
 
@@ -10,18 +11,40 @@ const e1rm = (kg, reps) => (reps === 1 ? kg : kg * (1 + reps / 30));
 
 // ============================================================
 // TIMER DE DESCANSO
+// Se calcula contra la hora de fin (no con un contador) porque con la
+// pantalla bloqueada o la app en segundo plano el navegador frena los
+// timers. La hora de fin queda en localStorage: si recargás o salís de
+// la vista y volvés, el descanso sigue donde iba.
 // ============================================================
+const REST_KEY = "gymbro_rest";
+let activeSessionId = null;   // sesión que se está mostrando en la vista
 let restTimerHandle = null;
 let restTimerEl = null;
 
-function startRestTimer(seconds) {
-  clearRestTimer();
-  let remaining = seconds;
-  const total = seconds;
+function loadRest() {
+  try { return JSON.parse(localStorage.getItem(REST_KEY)); } catch { return null; }
+}
+
+function startRestTimer(sessionId, seconds) {
+  const rest = { sessionId: String(sessionId), endAt: Date.now() + seconds * 1000, total: seconds };
+  localStorage.setItem(REST_KEY, JSON.stringify(rest));
+  showRestBar(rest);
+}
+
+// Retoma un descanso guardado para esta sesión, si todavía no terminó.
+function resumeRestTimer(sessionId) {
+  const rest = loadRest();
+  if (!rest || rest.sessionId !== String(sessionId)) return;
+  if (rest.endAt <= Date.now()) { localStorage.removeItem(REST_KEY); return; }
+  showRestBar(rest);
+}
+
+function showRestBar(rest) {
+  hideRestBar();
   const bar = el(`
-    <div id="rest-bar" style="position:fixed;bottom:calc(var(--bottom-nav-h) + var(--safe-bottom));left:0;right:0;
+    <div id="rest-bar" style="position:fixed;bottom:0;left:0;right:0;
       background:var(--bg-elev-2);border-top:2px solid var(--accent);
-      padding:10px 16px;display:flex;align-items:center;gap:12px;z-index:25;">
+      padding:10px 16px calc(10px + var(--safe-bottom));display:flex;align-items:center;gap:12px;z-index:25;">
       <div style="flex-shrink:0;">
         <div style="font-size:10px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em;">Descanso</div>
         <div id="rest-count" style="font-family:var(--font-mono);font-size:22px;font-weight:700;color:var(--accent);"></div>
@@ -29,6 +52,7 @@ function startRestTimer(seconds) {
       <div style="flex:1;height:4px;background:var(--border);border-radius:2px;">
         <div id="rest-prog" style="height:100%;background:var(--accent);border-radius:2px;width:100%;transition:width 1s linear;"></div>
       </div>
+      <button id="rest-add" class="btn btn-sm" style="flex-shrink:0;">+15s</button>
       <button id="rest-skip" class="btn btn-sm" style="flex-shrink:0;">Saltar</button>
     </div>
   `);
@@ -37,21 +61,48 @@ function startRestTimer(seconds) {
   const countEl = bar.querySelector("#rest-count");
   const progEl = bar.querySelector("#rest-prog");
   const tick = () => {
+    if (restTimerHandle) { clearTimeout(restTimerHandle); restTimerHandle = null; }
+    const msLeft = rest.endAt - Date.now();
+    if (msLeft <= 0) {
+      clearRestTimer();
+      if (navigator.vibrate) navigator.vibrate([200,100,200]);
+      toast("Descanso terminado!","success",2000);
+      return;
+    }
+    const remaining = Math.ceil(msLeft / 1000);
     const m = Math.floor(remaining / 60);
-    const s = remaining % 60;
-    countEl.textContent = m > 0 ? `${m}:${String(s).padStart(2,"0")}` : `${s}s`;
-    progEl.style.width = `${(remaining/total)*100}%`;
-    if (remaining <= 0) { clearRestTimer(); if (navigator.vibrate) navigator.vibrate([200,100,200]); toast("Descanso terminado!","success",2000); return; }
-    remaining--;
-    restTimerHandle = setTimeout(tick, 1000);
+    const sec = remaining % 60;
+    countEl.textContent = m > 0 ? `${m}:${String(sec).padStart(2,"0")}` : `${sec}s`;
+    progEl.style.width = `${Math.min(1, remaining/rest.total)*100}%`;
+    // alinea el próximo tick al cambio de segundo
+    restTimerHandle = setTimeout(tick, (msLeft % 1000) || 1000);
   };
+  bar._tick = tick;
   bar.querySelector("#rest-skip").addEventListener("click", clearRestTimer);
+  bar.querySelector("#rest-add").addEventListener("click", () => {
+    rest.endAt += 15000;
+    rest.total = Math.max(rest.total, Math.ceil((rest.endAt - Date.now()) / 1000));
+    localStorage.setItem(REST_KEY, JSON.stringify(rest));
+    tick();
+  });
   tick();
 }
 
-function clearRestTimer() {
+// Al volver a la app, recalcula de inmediato (el timeout pudo quedar frenado).
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && restTimerEl) restTimerEl._tick();
+});
+
+// Saca la barra pero conserva el descanso guardado (salir de la vista).
+function hideRestBar() {
   if (restTimerHandle) { clearTimeout(restTimerHandle); restTimerHandle = null; }
   if (restTimerEl) { restTimerEl.remove(); restTimerEl = null; }
+}
+
+// Cancela el descanso del todo (saltar, terminó, destildar serie, fin de sesión).
+function clearRestTimer() {
+  hideRestBar();
+  localStorage.removeItem(REST_KEY);
 }
 
 function showRestPicker(currentSecs, onSelect) {
@@ -144,10 +195,11 @@ function showReorderSheet(exercises, refresh) {
 // VISTA PRINCIPAL
 // ============================================================
 export async function render(container, { id }) {
+  activeSessionId = id;
   const view = el(`
     <div class="screen">
       <div id="header-slot"></div>
-      <div class="content">
+      <div class="content" style="padding-bottom:calc(96px + var(--safe-bottom));">
         <div class="stats-bar">
           <div class="stat"><div class="label">Duración</div><div class="value" id="stat-time">0s</div></div>
           <div class="stat"><div class="label">Volumen</div><div class="value" id="stat-vol">0 kg</div></div>
@@ -162,7 +214,7 @@ export async function render(container, { id }) {
 
   const headerSlot = view.querySelector("#header-slot");
   const back = el(`<button class="icon-btn">${icons.chevronDown}</button>`);
-  back.addEventListener("click", () => { clearRestTimer(); navigate("/routines"); });
+  back.addEventListener("click", () => navigate("/routines"));
   const finishBtn = el(`<button class="btn btn-primary btn-sm btn-pill">Terminar</button>`);
   finishBtn.addEventListener("click", doFinish);
   headerSlot.appendChild(appHeader({ title: "Entreno", left: back, right: finishBtn }));
@@ -187,7 +239,8 @@ export async function render(container, { id }) {
   const onHashChange = () => {
     if (location.hash !== `#/workout/${id}`) {
       clearInterval(timerHandle);
-      clearRestTimer();
+      hideRestBar();
+      keepScreenOn(false);
       window.removeEventListener("hashchange", onHashChange);
     }
   };
@@ -196,7 +249,7 @@ export async function render(container, { id }) {
   const refresh = async () => {
     try { session = await api.getSession(id); }
     catch (e) { toast(e.detail||"Error","error"); navigate("/routines"); return; }
-    if (session.finished_at) { clearInterval(timerHandle); clearRestTimer(); navigate("/history"); return; }
+    if (session.finished_at) { clearInterval(timerHandle); clearRestTimer(); keepScreenOn(false); navigate("/history"); return; }
     let vol=0, comp=0;
     for (const se of session.exercises)
       for (const s of se.sets)
@@ -295,7 +348,9 @@ export async function render(container, { id }) {
     navigate("/history");
   }
 
+  keepScreenOn(true);
   await refresh();
+  if (session && !session.finished_at) resumeRestTimer(id);
 }
 
 // ============================================================
@@ -536,7 +591,7 @@ function renderSetRow(s, prevText, refresh, isPR, seId, restConfig) {
     if (!s.completed && (kg==null||reps==null)) { toast("Completá kg y reps primero","error"); return; }
     try {
       await api.logSet(s.id, {kg, reps, completed:!s.completed});
-      if (!s.completed) { const secs=restConfig.get(seId)||0; if (secs>0) startRestTimer(secs); }
+      if (!s.completed) { const secs=restConfig.get(seId)||0; if (secs>0) startRestTimer(activeSessionId, secs); }
       else clearRestTimer();
       await refresh();
     } catch(e) { toast(e.detail||"Error","error"); }
