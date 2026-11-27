@@ -50,7 +50,10 @@ def get_user_by_username(db: Session, username: str) -> Optional[User]:
 
 
 def authenticate(db: Session, username: str, password: str) -> Optional[User]:
+    # se puede entrar con usuario o con email
     u = get_user_by_username(db, username)
+    if not u and "@" in username:
+        u = db.exec(select(User).where(User.email == username.strip().lower())).first()
     if not u:
         return None
     if not verify_password(password, u.password_hash):

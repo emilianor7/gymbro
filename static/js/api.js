@@ -42,7 +42,8 @@ async function request(method, path, body) {
     throw new ApiError(0, "no se pudo conectar al servidor");
   }
 
-  if (res.status === 401) {
+  // 401 en /auth/login o /auth/register = credenciales malas, no sesion vencida
+  if (res.status === 401 && !path.startsWith("/auth/login") && !path.startsWith("/auth/register")) {
     auth.clear();
     if (location.hash !== "#/login") location.hash = "#/login";
     throw new ApiError(401, "sesion expirada");
@@ -68,6 +69,7 @@ export const api = {
   register: (username, email, password) => request("POST", "/auth/register", { username, email, password }),
   login: (username, password) => request("POST", "/auth/login", { username, password }),
   me: () => request("GET", "/auth/me"),
+  refresh: () => request("POST", "/auth/refresh"),
 
   // exercises
   listExercises: (params = {}) => {

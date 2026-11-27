@@ -1,5 +1,5 @@
 import { route, start, navigate } from "./router.js";
-import { auth } from "./api.js";
+import { auth, api } from "./api.js";
 import { initPwa } from "./pwa.js";
 import { initOffline } from "./offline.js";
 
@@ -46,6 +46,25 @@ route("/exercise/:id", requireAuth((app, p) => exerciseDetail.render(app, p)));
 // ruta publica para importar rutinas compartidas
 route("/import/:token", (params) => importRoutine.render(app, params));
 
+// renovar el token mientras la app se use (max 1 vez cada 12 h), asi la sesion
+// solo vence si pasan 30 dias sin abrirla
+const REFRESH_KEY = "gymbro_token_refreshed";
+async function refreshToken() {
+  if (!auth.isAuthed || !navigator.onLine) return;
+  let last = 0;
+  try { last = Number(localStorage.getItem(REFRESH_KEY)) || 0; } catch {}
+  if (Date.now() - last < 12 * 3600 * 1000) return;
+  try {
+    const res = await api.refresh();
+    auth.set(res.access_token, res.user);
+    localStorage.setItem(REFRESH_KEY, String(Date.now()));
+  } catch { /* si fallo por red, se reintenta la proxima vez */ }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshToken();
+});
+
 initPwa();
 initOffline();
 start();
+refreshToken();
