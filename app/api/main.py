@@ -1,6 +1,7 @@
 import json
 import mimetypes
 import re
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse, Response
@@ -15,6 +16,7 @@ from .routers import auth, exercises, routines, folders, share, push
 from .routers.sessions_router import router as sessions_router
 from .routers.stats import router as stats_router
 from ..ai.router import router as ai_router
+from ..coach_mcp import build_mcp_app
 
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 
@@ -22,10 +24,27 @@ STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
+# MCP (Coach Claude): None si no esta instalado o esta apagado
+_mcp = build_mcp_app()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    if _mcp is None:
+        yield
+        return
+    mcp_app, _ = _mcp
+    # el session manager del transporte streamable HTTP necesita su lifespan
+    async with mcp_app.router.lifespan_context(mcp_app):
+        yield
+
+
 app = FastAPI(
     title="GymBro API",
     version="0.1.0",
     description="API de rutinas y workouts",
+    lifespan=lifespan,
 )
 
 
@@ -76,6 +95,8 @@ app.include_router(sessions_router)
 app.include_router(stats_router)
 app.include_router(ai_router)
 app.include_router(push.router)
+if _mcp is not None:
+    app.include_router(_mcp[1])  # /oauth/login
 
 
 @app.get("/health", tags=["meta"])
@@ -147,6 +168,9 @@ if STATIC_DIR.exists():
         )
 
 
-@app.on_event("startup")
-def on_startup():
-    init_db()
+# ============================================================
+# MCP: /mcp, /authorize, /token, /register, /revoke, /.well-known/*
+# Montado al final en "/" para que solo atienda lo que no matchea arriba.
+# ============================================================
+if _mcp is not None:
+    app.mount("/", _mcp[0])

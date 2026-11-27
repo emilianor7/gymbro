@@ -72,3 +72,14 @@ CORS_ORIGINS: list[str] = os.environ.get("CORS_ORIGINS", "*").split(",")
 VAPID_PRIVATE_KEY: str = os.environ.get("VAPID_PRIVATE_KEY", "")
 VAPID_PUBLIC_KEY: str = os.environ.get("VAPID_PUBLIC_KEY", "")
 VAPID_SUB: str = os.environ.get("VAPID_SUB", "https://gymbro.lat")
+
+# ============================================================
+# MCP / Coach Claude
+# ============================================================
+# URL publica con la que Claude llega al server (sin barra final).
+# En la Pi: PUBLIC_URL=https://gymbro.lat
+PUBLIC_URL: str = os.environ.get("PUBLIC_URL", f"http://localhost:{API_PORT}").rstrip("/")
+# Apagar el endpoint MCP sin tocar codigo: MCP_ENABLED=0
+MCP_ENABLED: bool = os.environ.get("MCP_ENABLED", "1").lower() not in ("0", "false", "no")
+# Zona horaria para mostrar fechas a Claude
+APP_TZ: str = os.environ.get("APP_TZ", "America/Argentina/Buenos_Aires")

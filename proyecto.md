@@ -126,3 +126,22 @@ Filtros en exercise picker (musculo, equipment)
 Edicion inline del titulo de rutina
 Detalle de sesion historica expandible
 PWA manifest para instalar como app en el celu
+
+Coach Claude (conector MCP)
+GymBro expone un servidor MCP en https://gymbro.lat/mcp para usar Claude como personal trainer
+sobre los datos reales (leer/modificar rutinas, registrar sesiones, historial, progresion, notas de coach).
+Codigo en app/coach_mcp/. Auth: OAuth propio, login con el user/password de GymBro (requiere ai_enabled).
+
+Instalacion en la Pi:
+  cd ~/gymbro && git pull
+  .venv/bin/pip install -r requirements.txt      # agrega mcp>=2.3 (Python >= 3.10)
+  echo "PUBLIC_URL=https://gymbro.lat" >> .env
+  sudo systemctl restart gymbro
+  curl -s https://gymbro.lat/.well-known/oauth-protected-resource/mcp   # debe devolver JSON
+
+Caddy: si es un reverse_proxy plano del dominio no hay que tocar nada. Si filtra paths, dejar pasar
+/mcp, /authorize, /token, /register, /revoke, /.well-known/*, /oauth/*.
+
+Conectar en claude.ai: Settings > Connectors > Add custom connector > URL https://gymbro.lat/mcp
+-> abre el login de GymBro -> Autorizar. Despues habilitarlo en el chat (o en un Project con
+instrucciones de trainer). Tablas nuevas (aditivas, las crea init_db): coach_notes, oauth_clients, oauth_tokens.

@@ -308,3 +308,65 @@ def delete_set(db: Session, set_id: int, owner_id: int) -> None:
     routine.updated_at = _utcnow()
     db.add(routine)
     db.commit()
+
+
+def replace_routine_exercise(
+    db: Session,
+    routine_exercise_id: int,
+    new_exercise_id: int,
+    owner_id: int,
+) -> RoutineExercise:
+    """Cambia el ejercicio de un item manteniendo posicion, series, descanso y nota."""
+    re = get_routine_exercise(db, routine_exercise_id, owner_id)
+    exercises_crud.get_exercise(db, new_exercise_id, owner_id)
+    re.exercise_id = new_exercise_id
+    re.routine.updated_at = _utcnow()
+    db.add(re)
+    db.add(re.routine)
+    db.commit()
+    db.refresh(re)
+    return re
+
+
+def set_routine_exercise_sets(
+    db: Session,
+    routine_exercise_id: int,
+    owner_id: int,
+    sets: List[dict],
+) -> RoutineExercise:
+    """
+    Reemplaza la lista completa de series de un item de rutina.
+    Cada dict: {"target_kg": float|None, "target_reps": int|None, "set_type": SetType}.
+    Reusa las filas existentes (actualiza en el lugar), agrega las que faltan
+    y borra las sobrantes del final, asi no se rompe uq_routine_set_number.
+    """
+    re = get_routine_exercise(db, routine_exercise_id, owner_id)
+    if not sets:
+        raise ValidationError("hace falta al menos una serie")
+    if len(sets) > 20:
+        raise ValidationError("maximo 20 series por ejercicio")
+    for s in sets:
+        kg, reps = s.get("target_kg"), s.get("target_reps")
+        if kg is not None and kg < 0:
+            raise ValidationError("target_kg no puede ser negativo")
+        if reps is not None and reps < 0:
+            raise ValidationError("target_reps no puede ser negativo")
+
+    existing = sorted(re.sets, key=lambda x: x.set_number)
+    for i, s in enumerate(sets):
+        if i < len(existing):
+            rs = existing[i]
+        else:
+            rs = RoutineSet(routine_exercise_id=re.id, set_number=i + 1)
+        rs.target_kg = s.get("target_kg")
+        rs.target_reps = s.get("target_reps")
+        rs.set_type = s.get("set_type") or SetType.NORMAL
+        db.add(rs)
+    for rs in existing[len(sets):]:
+        db.delete(rs)
+
+    re.routine.updated_at = _utcnow()
+    db.add(re.routine)
+    db.commit()
+    db.refresh(re)
+    return re

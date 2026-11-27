@@ -219,3 +219,43 @@ class PushSubscription(SQLModel, table=True):
     p256dh: str = Field(max_length=255)
     auth: str = Field(max_length=255)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+# ============================================================
+# COACH NOTES (memoria persistente del Coach Claude via MCP)
+# ============================================================
+class CoachNote(SQLModel, table=True):
+    __tablename__ = "coach_notes"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    text: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+# ============================================================
+# OAUTH (para el conector MCP de Claude)
+# ============================================================
+class OAuthClient(SQLModel, table=True):
+    """Clientes registrados via Dynamic Client Registration (ej: claude.ai)."""
+    __tablename__ = "oauth_clients"
+
+    client_id: str = Field(primary_key=True, max_length=64)
+    data: str  # OAuthClientInformationFull serializado en JSON
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class OAuthToken(SQLModel, table=True):
+    """Access y refresh tokens. Solo se guarda el sha256 del token."""
+    __tablename__ = "oauth_tokens"
+
+    token_hash: str = Field(primary_key=True, max_length=64)
+    kind: str = Field(max_length=16)  # "access" | "refresh"
+    client_id: str = Field(index=True, max_length=64)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    scopes: str = Field(default="")
+    resource: Optional[str] = None
+    expires_at: int  # epoch seconds
+    # par access<->refresh para revocar ambos juntos
+    pair_hash: Optional[str] = Field(default=None, max_length=64)
+    created_at: datetime = Field(default_factory=utcnow)

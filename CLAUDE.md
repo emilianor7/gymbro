@@ -35,6 +35,7 @@ python delete_user.py delete <username>
 # Smoke tests — these are scripts, not pytest. Each one is run directly:
 python test_crud.py        # in-process; wipes data/gym.db
 python test_api.py         # E2E HTTP; expects the API running on 127.0.0.1:5999
+python test_mcp.py <user> <pass>  # E2E OAuth + MCP tools; needs PUBLIC_URL=http://127.0.0.1:5999 and an ai_enabled user
 
 # On the Pi (systemd)
 sudo systemctl restart gymbro
@@ -71,6 +72,15 @@ The sessions modules are intentionally named `sessions_crud.py` and `sessions_ro
 - `static/js/ui.js`: shared helpers (`el`, `toast`, `sheet`, `confirm`, icons, `fmtDuration`).
 - `static/js/chrome.js`: app header + 5-tab bottom nav, rendered by views.
 - `static/js/views/*`: one file per route. `workout.js` is the most complex (live timer, volume, PR detection, rest countdown with vibration, long-press to delete sets, 3-dot menu for reorder/replace/remove).
+
+### Coach Claude (MCP connector)
+
+`app/coach_mcp/` exposes GymBro as a remote MCP server so Claude (claude.ai custom connector) acts as personal trainer over the real data.
+
+- `server.py`: `MCPServer` (mcp SDK 2.x, **not** v1 `FastMCP`) with the tools. Every tool goes through `app/crud/*`; user comes from the OAuth token (`get_access_token().subject` = user_id). Register tools with the local `@tool(...)` wrapper, not `@mcp.tool`, so `DomainError` messages reach the model as `ToolError` (the SDK hides any other exception).
+- `oauth.py`: minimal OAuth 2.1 AS (DCR + PKCE handled by the SDK). `/authorize` redirects to our own `/oauth/login` form (GymBro user/password, requires `ai_enabled`). Clients and sha256 of tokens persist in `oauth_clients` / `oauth_tokens`; pending logins and auth codes are in memory. Persistent coach memory lives in `coach_notes`.
+- Mounted in `app/api/main.py` as a Starlette sub-app at `/` **after** all other routes (serves `/mcp`, `/authorize`, `/token`, `/register`, `/revoke`, `/.well-known/*`). Stateless + JSON responses. Its lifespan is chained into FastAPI's `lifespan`.
+- `PUBLIC_URL` (.env) must be the public origin (`https://gymbro.lat`); it is the OAuth issuer. `MCP_ENABLED=0` turns it off. If `mcp` isn't installed the app starts without it.
 
 ### Schema migrations
 
